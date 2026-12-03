@@ -40,7 +40,7 @@ Or add to your Claude Code settings (`~/.claude/settings.json`):
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `NANOSIEM_API_URL` | Yes | nano API URL (or unified `nano/spool` edge origin) |
+| `NANOSIEM_API_URL` | Yes* | nano API URL (or unified `nano/spool` edge origin; *optional in isolated Agent Lane mode when `NANOSIEM_AGENTLANE_URL` is set with `NANOSIEM_AGENTLANE_TOKEN` or a `nal_*` token) |
 | `NANOSIEM_API_KEY` | Yes* | API key (`X-API-Key`), JWT, or `nal_*` Agent Lane bearer token (*optional if `NANOSIEM_BEARER_TOKEN` or `NANOSIEM_AGENTLANE_TOKEN` is set) |
 | `NANOSIEM_DEPLOYMENT` | No | `hosted` or `open-core`; selects capability gates. `us.nano.rs` is detected as hosted. |
 | `NANOSIEM_SEARCH_URL` | No | Search service URL (falls back to `NANOSIEM_API_URL`) |

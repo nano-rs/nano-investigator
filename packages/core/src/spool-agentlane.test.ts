@@ -252,6 +252,184 @@ describe('nano/spool Agent Lane auth headers', () => {
     expect(fetch.mock.calls[3][1].headers['X-API-Key']).toBe('ns_regular_key');
     expect(fetch.mock.calls[3][1].headers.Authorization).toBeUndefined();
   });
+
+  it('never leaks agentLaneToken to apiUrl or searchUrl on non-Agent-Lane paths (P1-B3)', async () => {
+    const fetch = mockFetch(
+      { body: { cases: [], total: 0 } },
+      { body: [] },
+      { body: { sql: 'SELECT 1' } },
+      { body: { status: 'ok' } },
+      { body: SAMPLE_SPOOL_SCHEMA },
+      { body: { cases: [], total: 0 } },
+      { body: { results: [], total_count: 0, execution_time_ms: 1, fields: [] } },
+      { body: SAMPLE_SPOOL_SCHEMA },
+      { body: { cases: [], total: 0 } },
+      { body: SAMPLE_SPOOL_SCHEMA },
+    );
+
+    const isolatedNalClient = new NanosiemClient({
+      apiUrl: 'https://api.example.test',
+      searchUrl: 'https://search.example.test',
+      agentLaneUrl: 'https://agentlane.example.test',
+      agentLaneToken: 'nal_0123456789abcdefghjkmnpqrs_secretvalue1234567890',
+    });
+
+    await isolatedNalClient.listCases();
+    expect(fetch.mock.calls[0][0]).toBe('https://api.example.test/api/cases');
+    expect(fetch.mock.calls[0][1].headers.Authorization).toBeUndefined();
+    expect(fetch.mock.calls[0][1].headers['X-API-Key']).toBeUndefined();
+
+    await isolatedNalClient.listAlerts();
+    expect(fetch.mock.calls[1][0]).toBe('https://api.example.test/api/alerts');
+    expect(fetch.mock.calls[1][1].headers.Authorization).toBeUndefined();
+
+    await isolatedNalClient.explainQuery('class_uid=1007', {
+      start: '2026-12-02T00:00:00Z',
+      end: '2026-12-03T00:00:00Z',
+    });
+    expect(fetch.mock.calls[2][0]).toBe('https://search.example.test/api/search/explain');
+    expect(fetch.mock.calls[2][1].headers.Authorization).toBeUndefined();
+
+    await isolatedNalClient.healthCheck();
+    expect(fetch.mock.calls[3][0]).toBe('https://api.example.test/health');
+    expect(fetch.mock.calls[3][1].headers.Authorization).toBeUndefined();
+
+    await isolatedNalClient.getAgentLaneSchema();
+    expect(fetch.mock.calls[4][0]).toBe('https://agentlane.example.test/api/agentlane/schema');
+    expect(fetch.mock.calls[4][1].headers.Authorization).toBe(
+      'Bearer nal_0123456789abcdefghjkmnpqrs_secretvalue1234567890',
+    );
+
+    // JWT configured only as agentLaneToken must also stay confined to /api/agentlane/*
+    const isolatedJwtAgentLaneClient = new NanosiemClient({
+      apiUrl: 'https://api.example.test',
+      searchUrl: 'https://search.example.test',
+      agentLaneUrl: 'https://agentlane.example.test',
+      agentLaneToken: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZ2VudGxhbmUifQ.sig',
+    });
+    expect(isolatedJwtAgentLaneClient.isAgentLaneOnlyToken()).toBe(false);
+
+    await isolatedJwtAgentLaneClient.listCases();
+    expect(fetch.mock.calls[5][0]).toBe('https://api.example.test/api/cases');
+    expect(fetch.mock.calls[5][1].headers.Authorization).toBeUndefined();
+
+    await isolatedJwtAgentLaneClient.search({
+      query: 'class_uid=1007',
+      time_range: { start: '2026-12-02T00:00:00Z', end: '2026-12-03T00:00:00Z' },
+      limit: 5,
+    });
+    expect(fetch.mock.calls[6][0]).toBe('https://search.example.test/api/search');
+    expect(fetch.mock.calls[6][1].headers.Authorization).toBeUndefined();
+
+    await isolatedJwtAgentLaneClient.getAgentLaneSchema();
+    expect(fetch.mock.calls[7][0]).toBe('https://agentlane.example.test/api/agentlane/schema');
+    expect(fetch.mock.calls[7][1].headers.Authorization).toBe(
+      'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZ2VudGxhbmUifQ.sig',
+    );
+
+    // nal_* passed in bearerToken also must not be sent to non-Agent-Lane paths
+    const nalBearerClient = new NanosiemClient({
+      apiUrl: 'https://api.example.test',
+      agentLaneUrl: 'https://agentlane.example.test',
+      bearerToken: 'Bearer nal_0123456789abcdefghjkmnpqrs_secretvalue1234567890',
+    });
+    await nalBearerClient.listCases();
+    expect(fetch.mock.calls[8][0]).toBe('https://api.example.test/api/cases');
+    expect(fetch.mock.calls[8][1].headers.Authorization).toBeUndefined();
+
+    await nalBearerClient.getAgentLaneSchema();
+    expect(fetch.mock.calls[9][0]).toBe('https://agentlane.example.test/api/agentlane/schema');
+    expect(fetch.mock.calls[9][1].headers.Authorization).toBe(
+      'Bearer nal_0123456789abcdefghjkmnpqrs_secretvalue1234567890',
+    );
+  });
+
+  it('strips leading Bearer prefix case-insensitively in isAgentLaneOnlyToken() and routes search/searchSql to /api/agentlane/* (P1-B4)', async () => {
+    const token = 'nal_0123456789abcdefghjkmnpqrs_secretvalue1234567890';
+    const timeRange = {
+      start: '2026-12-02T00:00:00Z',
+      end: '2026-12-03T00:00:00Z',
+    };
+    const nplBody = {
+      storage_backend: 'nanostore',
+      ocsf_version: '1.10.0',
+      results: [{ class_uid: 3002 }],
+      row_count: 1,
+      total_count: 1,
+      truncated: false,
+      execution_time_ms: 4,
+      quota: SAMPLE_QUOTA,
+    };
+    const sqlBody = {
+      storage_backend: 'nanostore',
+      ocsf_version: '1.10.0',
+      columns: ['cnt'],
+      rows: [{ cnt: 3 }],
+      row_count: 1,
+      truncated: false,
+      rows_scanned: 3,
+      segments_scanned: 1,
+      execution_time_ms: 5,
+      quota: SAMPLE_QUOTA,
+    };
+    const fetch = mockFetch(
+      { body: nplBody },
+      { body: sqlBody },
+      { body: nplBody },
+      { body: sqlBody },
+      { body: SAMPLE_SPOOL_SCHEMA },
+    );
+
+    const bearerPrefixed = new NanosiemClient({
+      apiUrl: 'https://api.example.test',
+      agentLaneUrl: 'https://agentlane.example.test',
+      bearerToken: `Bearer ${token}`,
+    });
+    expect(bearerPrefixed.isAgentLaneOnlyToken()).toBe(true);
+    await bearerPrefixed.search({ query: 'class_uid=3002 | head 5', time_range: timeRange, limit: 5 });
+    await bearerPrefixed.searchSql({ sql: 'SELECT COUNT(*) AS cnt FROM ocsf_events LIMIT 1', time_range: timeRange, limit: 5 });
+    expect(fetch.mock.calls[0][0]).toBe('https://agentlane.example.test/api/agentlane/npl');
+    expect(fetch.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${token}`);
+    expect(fetch.mock.calls[1][0]).toBe('https://agentlane.example.test/api/agentlane/sql');
+    expect(fetch.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${token}`);
+
+    const agentLanePrefixed = new NanosiemClient({
+      apiUrl: 'https://api.example.test',
+      agentLaneUrl: 'https://agentlane.example.test',
+      agentLaneToken: `  bearer   ${token}  `,
+    });
+    expect(agentLanePrefixed.isAgentLaneOnlyToken()).toBe(true);
+    await agentLanePrefixed.search({ query: 'class_uid=3002 | head 5', time_range: timeRange, limit: 5 });
+    await agentLanePrefixed.searchSql({ sql: 'SELECT COUNT(*) AS cnt FROM ocsf_events LIMIT 1', time_range: timeRange, limit: 5 });
+    expect(fetch.mock.calls[2][0]).toBe('https://agentlane.example.test/api/agentlane/npl');
+    expect(fetch.mock.calls[2][1].headers.Authorization).toBe(`Bearer ${token}`);
+    expect(fetch.mock.calls[3][0]).toBe('https://agentlane.example.test/api/agentlane/sql');
+    expect(fetch.mock.calls[3][1].headers.Authorization).toBe(`Bearer ${token}`);
+
+    const apiKeyPrefixed = new NanosiemClient({
+      apiUrl: 'https://agentlane.example.test',
+      apiKey: `BEARER ${token}`,
+    });
+    expect(apiKeyPrefixed.isAgentLaneOnlyToken()).toBe(true);
+    await apiKeyPrefixed.getAgentLaneSchema();
+    expect(fetch.mock.calls[4][1].headers.Authorization).toBe(`Bearer ${token}`);
+    expect(fetch.mock.calls[4][1].headers['X-API-Key']).toBeUndefined();
+
+    // Non-nal_* bearer tokens and hybrid configs remain false
+    expect(
+      new NanosiemClient({
+        apiUrl: 'https://api.example.test',
+        bearerToken: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.sig',
+      }).isAgentLaneOnlyToken(),
+    ).toBe(false);
+    expect(
+      new NanosiemClient({
+        apiUrl: 'https://api.example.test',
+        apiKey: 'ns_regular_key',
+        agentLaneToken: `Bearer ${token}`,
+      }).isAgentLaneOnlyToken(),
+    ).toBe(false);
+  });
 });
 
 describe('nano/spool Agent Lane nPL & DuckDB SQL execution', () => {

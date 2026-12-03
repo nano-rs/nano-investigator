@@ -372,6 +372,32 @@ describe('get_schema nano/spool fallback and enrichment', () => {
     expect(parsed.views.map((v: { name: string }) => v.name)).toContain('ocsf_events');
   });
 
+  it('falls back to /api/agentlane/schema for Bearer-prefixed nal_* tokens without calling /api/schema/fields', async () => {
+    const token = 'nal_0123456789abcdefghjkmnpqrs_secretvalue1234567890';
+    const fetch = stubFetch({ body: LIVE_SPOOL_SCHEMA }, { body: LIVE_SPOOL_SCHEMA });
+
+    const bearerClient = new NanosiemClient({
+      apiUrl: 'https://api.example.test',
+      agentLaneUrl: 'https://agentlane.example.test',
+      bearerToken: `Bearer ${token}`,
+    });
+    const res1 = await handleSearchTool('get_schema', {}, bearerClient);
+    expect(res1.isError).not.toBe(true);
+    expect(fetch.mock.calls[0][0]).toBe('https://agentlane.example.test/api/agentlane/schema');
+    expect(fetch.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${token}`);
+
+    const agentLaneClient = new NanosiemClient({
+      apiUrl: 'https://api.example.test',
+      agentLaneUrl: 'https://agentlane.example.test',
+      agentLaneToken: `bearer   ${token}`,
+    });
+    const res2 = await handleSearchTool('get_schema', {}, agentLaneClient);
+    expect(res2.isError).not.toBe(true);
+    expect(fetch.mock.calls[1][0]).toBe('https://agentlane.example.test/api/agentlane/schema');
+    expect(fetch.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${token}`);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('enriches get_schema with cached nano/spool schema after agentlane_schema discovery', async () => {
     stubFetch(
       { body: LIVE_SPOOL_SCHEMA },

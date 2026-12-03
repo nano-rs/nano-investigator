@@ -39,7 +39,7 @@ Add nano-investigator to your MCP client config. For Claude Code, add to `~/.cla
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `NANOSIEM_API_URL` | Yes | nano API URL (port 3000 or unified `nano/spool` origin) |
+| `NANOSIEM_API_URL` | Yes* | nano API URL (port 3000 or unified `nano/spool` origin; *optional in isolated Agent Lane mode when `NANOSIEM_AGENTLANE_URL` is set with `NANOSIEM_AGENTLANE_TOKEN` or a `nal_*` token) |
 | `NANOSIEM_API_KEY` | Yes* | API key (`X-API-Key`), JWT, or `nal_*` Agent Lane bearer token (*optional when `NANOSIEM_BEARER_TOKEN` or `NANOSIEM_AGENTLANE_TOKEN` is set) |
 | `NANOSIEM_SEARCH_URL` | No | Search service URL (port 3002). Falls back to `NANOSIEM_API_URL` if not set. |
 | `NANOSIEM_AGENTLANE_URL` | No | Dedicated `nano/spool` native Agent Lane URL. Falls back to `NANOSIEM_SEARCH_URL`, then `NANOSIEM_API_URL`. |

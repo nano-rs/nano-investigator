@@ -67,6 +67,7 @@ import {
   GetPromptRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { NanosiemClient } from '@nano-rs/investigator-core';
+import { createClientFromEnv } from './client-config.js';
 
 declare const __PACKAGE_VERSION__: string;
 
@@ -162,36 +163,7 @@ let _client: NanosiemClient | null = null;
 
 function getClient(): NanosiemClient {
   if (_client) return _client;
-
-  const apiUrl = process.env.NANOSIEM_API_URL;
-  const apiKey = process.env.NANOSIEM_API_KEY;
-  const bearerToken = process.env.NANOSIEM_BEARER_TOKEN;
-  const agentLaneToken = process.env.NANOSIEM_AGENTLANE_TOKEN;
-  const searchUrl = process.env.NANOSIEM_SEARCH_URL;
-  const agentLaneUrl = process.env.NANOSIEM_AGENTLANE_URL;
-
-  if (!apiUrl) {
-    throw new Error(
-      'NANOSIEM_API_URL environment variable is required. Set it to your nano API URL (e.g., https://nanosiem.example.com:3000)'
-    );
-  }
-  if (!apiKey && !bearerToken && !agentLaneToken) {
-    throw new Error(
-      'Authentication is required: set NANOSIEM_API_KEY (API key, JWT, or nal_* token), NANOSIEM_BEARER_TOKEN, or NANOSIEM_AGENTLANE_TOKEN.'
-    );
-  }
-
-  _client = new NanosiemClient({
-    apiUrl,
-    searchUrl,
-    agentLaneUrl,
-    apiKey,
-    bearerToken,
-    agentLaneToken,
-    deployment: process.env.NANOSIEM_DEPLOYMENT === 'open-core'
-      ? 'open-core'
-      : (process.env.NANOSIEM_DEPLOYMENT === 'hosted' || new URL(apiUrl).hostname === 'us.nano.rs' ? 'hosted' : undefined),
-  });
+  _client = createClientFromEnv(process.env);
   return _client;
 }
 
@@ -370,7 +342,7 @@ async function main(): Promise<void> {
   console.error(`Prompts: ${ALL_PROMPTS.length}`);
   console.error('');
   console.error('Environment variables:');
-  console.error('  NANOSIEM_API_URL         - nano API URL (port 3000 or unified origin)');
+  console.error('  NANOSIEM_API_URL         - nano API URL (port 3000 or unified origin; optional with NANOSIEM_AGENTLANE_URL + Agent Lane token)');
   console.error('  NANOSIEM_API_KEY         - API key, JWT, or nal_* Agent Lane token');
   console.error('  NANOSIEM_SEARCH_URL      - Search service URL (port 3002, optional)');
   console.error('  NANOSIEM_AGENTLANE_URL   - Dedicated nano/spool Agent Lane URL (optional, defaults to search URL)');

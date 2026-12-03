@@ -204,9 +204,9 @@ export class NanosiemClient {
         throw new Error('API URLs must be HTTP(S) base URLs without credentials, query or fragment.');
       }
     }
-    this.apiKey = config.apiKey ?? '';
-    this.bearerToken = config.bearerToken;
-    this.agentLaneToken = config.agentLaneToken;
+    this.apiKey = config.apiKey?.trim() ?? '';
+    this.bearerToken = config.bearerToken?.trim() || undefined;
+    this.agentLaneToken = config.agentLaneToken?.trim() || undefined;
     this.timeout = config.timeout ?? 60000;
     this.deployment = config.deployment ?? (new URL(this.apiUrl).hostname === 'us.nano.rs' ? 'hosted' : undefined);
     this.detectedBackend = this.deployment === 'hosted' ? 'lake' : 'unknown';
@@ -222,25 +222,34 @@ export class NanosiemClient {
     return this.cachedSpoolSchema;
   }
 
+  private stripBearerPrefix(value: string): string {
+    return value.trim().replace(/^Bearer\s+/i, '');
+  }
+
+  private isNalToken(value: string | undefined): boolean {
+    if (!value) return false;
+    return this.stripBearerPrefix(value).startsWith('nal_');
+  }
+
   /** True when the client is configured exclusively with a `nal_*` Agent Lane bearer token. */
   isAgentLaneOnlyToken(): boolean {
-    if (this.bearerToken) return this.bearerToken.trim().startsWith('nal_');
-    if (this.apiKey) return this.apiKey.trim().startsWith('nal_');
-    return Boolean(this.agentLaneToken?.trim().startsWith('nal_'));
+    const configured = [this.bearerToken, this.apiKey, this.agentLaneToken].filter(
+      (value): value is string => Boolean(value),
+    );
+    return configured.length > 0 && configured.every((value) => this.isNalToken(value));
   }
 
   private isBearerCredential(value: string): boolean {
     const trimmed = value.trim();
     return (
-      trimmed.startsWith('Bearer ') ||
+      /^Bearer\s+/i.test(trimmed) ||
       trimmed.startsWith('nal_') ||
       /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(trimmed)
     );
   }
 
   private formatBearer(value: string): string {
-    const trimmed = value.trim();
-    return trimmed.startsWith('Bearer ') ? trimmed : `Bearer ${trimmed}`;
+    return `Bearer ${this.stripBearerPrefix(value)}`;
   }
 
   private authHeadersFor(isAgentLanePath: boolean): Record<string, string> {
@@ -248,17 +257,20 @@ export class NanosiemClient {
       return { Authorization: this.formatBearer(this.agentLaneToken) };
     }
     if (this.bearerToken) {
-      return { Authorization: this.formatBearer(this.bearerToken) };
+      if (isAgentLanePath || !this.isNalToken(this.bearerToken)) {
+        return { Authorization: this.formatBearer(this.bearerToken) };
+      }
     }
     if (this.apiKey) {
       if (this.isBearerCredential(this.apiKey)) {
-        return { Authorization: this.formatBearer(this.apiKey) };
+        if (isAgentLanePath || !this.isNalToken(this.apiKey)) {
+          return { Authorization: this.formatBearer(this.apiKey) };
+        }
+      } else {
+        return { 'X-API-Key': this.apiKey };
       }
-      return { 'X-API-Key': this.apiKey };
     }
-    if (this.agentLaneToken) {
-      return { Authorization: this.formatBearer(this.agentLaneToken) };
-    }
+    // Never fall back to sending agentLaneToken (or nal_* tokens) on non-Agent-Lane paths.
     return {};
   }
 
@@ -312,10 +324,12 @@ export class NanosiemClient {
     const timeout = opts?.timeoutMs ?? this.timeout;
     const timeoutId = setTimeout(() => controller.abort(), timeout);
 
-    const isAgentLanePath = Boolean(opts?.useAgentLaneUrl) || path === '/api/agentlane' || path.startsWith('/api/agentlane/');
+    const isAgentLanePath = !opts?.originOnly && (
+      Boolean(opts?.useAgentLaneUrl) || path === '/api/agentlane' || path.startsWith('/api/agentlane/')
+    );
     const baseUrl = opts?.originOnly
       ? new URL(this.apiUrl).origin
-      : opts?.useAgentLaneUrl
+      : isAgentLanePath
         ? this.agentLaneUrl
         : opts?.useSearchUrl
           ? this.searchUrl

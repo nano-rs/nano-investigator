@@ -1,4 +1,17 @@
 import { executeAgentTool, type AgentToolName, type AgentToolResponse } from './agent-lane.js';
+import {
+  appendDuckDbMigrationHint,
+  detectAgentLaneBackend,
+  extractSpoolAgentLaneErrorCode,
+  formatSpoolAgentLaneError,
+  isNanoSpoolNativeSchema,
+  type AgentLaneBackendKind,
+  type AgentLaneLiveSchema,
+  type AgentLaneNplRequest,
+  type AgentLaneNplResponse,
+  type AgentLaneSqlRequest,
+  type AgentLaneSqlResponse,
+} from './spool-agentlane.js';
 import { createHash, randomUUID } from "node:crypto";
 /**
  * nano API client for SOC operations
@@ -145,7 +158,14 @@ import type {
 export interface NanosiemClientConfig {
   apiUrl: string;
   searchUrl?: string;
-  apiKey: string;
+  /** Dedicated nano/spool native Agent Lane URL (defaults to searchUrl, then apiUrl). */
+  agentLaneUrl?: string;
+  /** API key (`X-API-Key`), or a `nal_*` / JWT bearer token. */
+  apiKey?: string;
+  /** Explicit bearer token (`Authorization: Bearer ...`), e.g. JWT or `nal_*` token. */
+  bearerToken?: string;
+  /** Dedicated Agent Lane bearer token (`nal_*` or JWT) used on `/api/agentlane/*`. */
+  agentLaneToken?: string;
   timeout?: number;
   /** Open core omits enterprise cases and notebooks. */
   deployment?: 'hosted' | 'open-core';
@@ -165,22 +185,81 @@ export class NanosiemClient {
   private agentSession = `nano-investigator/0.3.0; session=${randomUUID()}`;
   private apiUrl: string;
   private searchUrl: string;
+  private agentLaneUrl: string;
   private apiKey: string;
+  private bearerToken?: string;
+  private agentLaneToken?: string;
   private timeout: number;
   private deployment?: 'hosted' | 'open-core';
+  private detectedBackend: AgentLaneBackendKind;
+  private cachedSpoolSchema: AgentLaneLiveSchema | null = null;
 
   constructor(config: NanosiemClientConfig) {
     this.apiUrl = config.apiUrl.replace(/\/$/, '');
     this.searchUrl = config.searchUrl?.replace(/\/$/, '') || this.apiUrl;
-    for (const base of [this.apiUrl, this.searchUrl]) {
+    this.agentLaneUrl = config.agentLaneUrl?.replace(/\/$/, '') || this.searchUrl;
+    for (const base of [this.apiUrl, this.searchUrl, this.agentLaneUrl]) {
       const url = new URL(base);
       if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
         throw new Error('API URLs must be HTTP(S) base URLs without credentials, query or fragment.');
       }
     }
-    this.apiKey = config.apiKey;
+    this.apiKey = config.apiKey ?? '';
+    this.bearerToken = config.bearerToken;
+    this.agentLaneToken = config.agentLaneToken;
     this.timeout = config.timeout ?? 60000;
     this.deployment = config.deployment ?? (new URL(this.apiUrl).hostname === 'us.nano.rs' ? 'hosted' : undefined);
+    this.detectedBackend = this.deployment === 'hosted' ? 'lake' : 'unknown';
+  }
+
+  /** Storage backend detected from Agent Lane schema or health probes (`nanostore`, `clickhouse`, `lake`, `unknown`). */
+  getDetectedBackend(): AgentLaneBackendKind {
+    return this.detectedBackend;
+  }
+
+  /** Last live schema returned by `GET /api/agentlane/schema` on nano/spool, if fetched. */
+  getCachedSpoolSchema(): AgentLaneLiveSchema | null {
+    return this.cachedSpoolSchema;
+  }
+
+  /** True when the client is configured exclusively with a `nal_*` Agent Lane bearer token. */
+  isAgentLaneOnlyToken(): boolean {
+    if (this.bearerToken) return this.bearerToken.trim().startsWith('nal_');
+    if (this.apiKey) return this.apiKey.trim().startsWith('nal_');
+    return Boolean(this.agentLaneToken?.trim().startsWith('nal_'));
+  }
+
+  private isBearerCredential(value: string): boolean {
+    const trimmed = value.trim();
+    return (
+      trimmed.startsWith('Bearer ') ||
+      trimmed.startsWith('nal_') ||
+      /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(trimmed)
+    );
+  }
+
+  private formatBearer(value: string): string {
+    const trimmed = value.trim();
+    return trimmed.startsWith('Bearer ') ? trimmed : `Bearer ${trimmed}`;
+  }
+
+  private authHeadersFor(isAgentLanePath: boolean): Record<string, string> {
+    if (isAgentLanePath && this.agentLaneToken) {
+      return { Authorization: this.formatBearer(this.agentLaneToken) };
+    }
+    if (this.bearerToken) {
+      return { Authorization: this.formatBearer(this.bearerToken) };
+    }
+    if (this.apiKey) {
+      if (this.isBearerCredential(this.apiKey)) {
+        return { Authorization: this.formatBearer(this.apiKey) };
+      }
+      return { 'X-API-Key': this.apiKey };
+    }
+    if (this.agentLaneToken) {
+      return { Authorization: this.formatBearer(this.agentLaneToken) };
+    }
+    return {};
   }
 
   /** The five bounded agent lane tools, shared by MCP and Desktop pivt. */
@@ -199,6 +278,7 @@ export class NanosiemClient {
     body?: unknown,
     opts?: {
       useSearchUrl?: boolean;
+      useAgentLaneUrl?: boolean;
       originOnly?: boolean;
       agent?: string;
       query?: Record<string, string | number | boolean | undefined>;
@@ -232,7 +312,14 @@ export class NanosiemClient {
     const timeout = opts?.timeoutMs ?? this.timeout;
     const timeoutId = setTimeout(() => controller.abort(), timeout);
 
-    const baseUrl = opts?.originOnly ? new URL(this.apiUrl).origin : (opts?.useSearchUrl ? this.searchUrl : this.apiUrl);
+    const isAgentLanePath = Boolean(opts?.useAgentLaneUrl) || path === '/api/agentlane' || path.startsWith('/api/agentlane/');
+    const baseUrl = opts?.originOnly
+      ? new URL(this.apiUrl).origin
+      : opts?.useAgentLaneUrl
+        ? this.agentLaneUrl
+        : opts?.useSearchUrl
+          ? this.searchUrl
+          : this.apiUrl;
 
     let url = `${baseUrl}${path}`;
     if (opts?.query) {
@@ -252,7 +339,7 @@ export class NanosiemClient {
         headers: {
           ...(opts?.agent ? { 'X-Nano-Agent': opts.agent } : {}),
           'Content-Type': 'application/json',
-          'X-API-Key': this.apiKey,
+          ...this.authHeadersFor(isAgentLanePath),
           'User-Agent': 'curl/8.0.0 nano-investigator',
         },
         body: body ? JSON.stringify(body) : undefined,
@@ -270,16 +357,43 @@ export class NanosiemClient {
             : {};
         const requestId = response.headers.get('x-request-id');
         const cloudflareRay = response.headers.get('cf-ray');
+        const retryAfter = response.headers.get('retry-after');
         const diagnostics = [
           `HTTP ${response.status}`,
           requestId ? `request_id=${requestId}` : undefined,
           cloudflareRay ? `cf_ray=${cloudflareRay}` : undefined,
         ].filter((value): value is string => value !== undefined);
         const unavailable = errorBody.error === 'route_not_available';
-        const serverMessage = unavailable ? 'This endpoint is not available for hosted tenants' :
-          (errorBody as { error?: { message?: string } }).error?.message ||
-          (errorBody as { message?: string }).message ||
-          response.statusText;
+        const spoolCode = extractSpoolAgentLaneErrorCode(errorBody);
+        const nestedMessage =
+          typeof errorBody.error === 'object' && errorBody.error !== null && !Array.isArray(errorBody.error)
+            ? (errorBody.error as { message?: string }).message
+            : undefined;
+        const serverMessage = unavailable
+          ? 'This endpoint is not available for hosted tenants'
+          : nestedMessage ||
+            (typeof errorBody.message === 'string' ? errorBody.message : undefined) ||
+            response.statusText;
+        const retryAfterSecs = retryAfter && /^\d+$/.test(retryAfter.trim())
+          ? Number.parseInt(retryAfter.trim(), 10)
+          : undefined;
+        if (spoolCode) {
+          return {
+            success: false,
+            error: {
+              code: spoolCode,
+              message: formatSpoolAgentLaneError(spoolCode, serverMessage, { retryAfter, diagnostics }),
+              details: {
+                ...errorBody,
+                agentlane_code: spoolCode,
+                http_status: response.status,
+                ...(retryAfterSecs !== undefined ? { retry_after_secs: retryAfterSecs } : {}),
+                ...(requestId ? { request_id: requestId } : {}),
+                ...(cloudflareRay ? { cloudflare_ray: cloudflareRay } : {}),
+              },
+            },
+          };
+        }
         return {
           success: false,
           error: {
@@ -288,6 +402,7 @@ export class NanosiemClient {
             details: {
               ...errorBody,
               http_status: response.status,
+              ...(retryAfterSecs !== undefined ? { retry_after_secs: retryAfterSecs } : {}),
               ...(requestId ? { request_id: requestId } : {}),
               ...(cloudflareRay ? { cloudflare_ray: cloudflareRay } : {}),
             },
@@ -351,7 +466,8 @@ export class NanosiemClient {
 
   /** Opaque binding for reviewed releases; never expose the configured credential. */
   ingestionWorkspaceIdentity(): string {
-    return createHash('sha256').update(JSON.stringify([this.apiUrl, this.apiKey])).digest('hex');
+    const credential = this.apiKey || this.bearerToken || this.agentLaneToken || '';
+    return createHash('sha256').update(JSON.stringify([this.apiUrl, credential])).digest('hex');
   }
 
   /** Only supported pipeline lifecycle mutations, using the configured workspace/key. */
@@ -444,12 +560,170 @@ export class NanosiemClient {
     if (req.source_type !== undefined) {
       return { success: false, error: { code: 'INVALID_ARGUMENT', message: 'The lake search API does not accept source_type. Put a metadata.log_source filter in the query before aggregation.' } };
     }
+    if (this.isAgentLaneOnlyToken()) {
+      const res = await this.agentLaneNpl({
+        query: req.query,
+        time_range: req.time_range,
+        limit: req.limit,
+      });
+      if (!res.success || !res.data) {
+        return { success: false, error: res.error };
+      }
+      return {
+        success: true,
+        data: {
+          results: res.data.results,
+          total_count: res.data.total_count,
+          execution_time_ms: res.data.execution_time_ms,
+          fields: [],
+          has_more: res.data.truncated,
+        },
+      };
+    }
     return this.executeSearch('/api/search', { ...req, table_view: req.table_view ?? true,
       skip_field_stats: req.skip_field_stats ?? true, skip_histogram: req.skip_histogram ?? true });
   }
 
   async searchSql(req: RawSqlRequest): Promise<ApiResponse<SearchResponse>> {
+    if (this.isAgentLaneOnlyToken()) {
+      const res = await this.agentLaneSql({
+        sql: req.sql,
+        time_range: req.time_range,
+        limit: req.limit,
+      });
+      if (!res.success || !res.data) {
+        return { success: false, error: res.error };
+      }
+      return {
+        success: true,
+        data: {
+          results: res.data.rows,
+          total_count: res.data.row_count,
+          execution_time_ms: res.data.execution_time_ms,
+          fields: [],
+          has_more: res.data.truncated,
+          column_order: res.data.columns,
+        },
+      };
+    }
     return this.executeSearch('/api/search/sql', req);
+  }
+
+  // ==================== Native nano/spool Agent Lane (→ agentLaneUrl / searchUrl) ====================
+
+  /**
+   * Fetch live OCSF 1.10.0 schema, active source types, DuckDB views, promoted columns,
+   * quota caps, and Agent Skill Pack from `GET /api/agentlane/schema`.
+   */
+  async getAgentLaneSchema(): Promise<ApiResponse<AgentLaneLiveSchema>> {
+    const res = await this.request<AgentLaneLiveSchema>('GET', '/api/agentlane/schema', undefined, {
+      useAgentLaneUrl: true,
+      agent: this.agentSession,
+    });
+    if (res.success && res.data) {
+      const kind = detectAgentLaneBackend(res.data);
+      if (isNanoSpoolNativeSchema(res.data)) {
+        this.detectedBackend = 'nanostore';
+        this.cachedSpoolSchema = res.data;
+      } else if (kind !== 'unknown') {
+        this.detectedBackend = kind;
+      }
+    }
+    return res;
+  }
+
+  /**
+   * Execute a piped OCSF 1.10.0 nPL query inside the isolated nano/spool Agent Lane pool
+   * (`POST /api/agentlane/npl`). Audit logs are always excluded server-side.
+   */
+  async agentLaneNpl(req: AgentLaneNplRequest): Promise<ApiResponse<AgentLaneNplResponse>> {
+    const query = typeof req.query === 'string' ? req.query.trim() : '';
+    if (!query) {
+      return { success: false, error: { code: 'INVALID_ARGUMENT', message: 'Agent Lane nPL query must not be empty.' } };
+    }
+    const limit = req.limit ?? 100;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+      return { success: false, error: { code: 'RESULT_LIMIT', message: 'Agent Lane nPL limit must be an integer from 1 to 1000.' } };
+    }
+    const payload: AgentLaneNplRequest = {
+      query,
+      limit,
+      ...(req.time_range ? { time_range: req.time_range } : {}),
+      ...(req.dataset ? { dataset: req.dataset } : {}),
+    };
+    const res = await this.request<AgentLaneNplResponse>('POST', '/api/agentlane/npl', payload, {
+      useAgentLaneUrl: true,
+      agent: this.agentSession,
+    });
+    if (!res.success) return res;
+    if (!res.data || !Array.isArray(res.data.results)) {
+      return { success: false, error: { code: 'INVALID_RESPONSE', message: 'Agent Lane nPL returned an invalid response envelope.' } };
+    }
+    if (res.data.results.length > limit) {
+      return {
+        success: false,
+        error: {
+          code: 'RESULT_LIMIT',
+          message: `Agent Lane nPL result withheld: returned ${res.data.results.length} rows above the requested ${limit}. Narrow the query and sort before head ${limit}; no partial results returned.`,
+        },
+      };
+    }
+    if (res.data.storage_backend === 'nanostore') {
+      this.detectedBackend = 'nanostore';
+    }
+    return res;
+  }
+
+  /**
+   * Execute a strictly read-only DuckDB `SELECT` / `WITH ... SELECT` query over materialized
+   * nano/spool OCSF 1.10.0 views (`POST /api/agentlane/sql`).
+   */
+  async agentLaneSql(req: AgentLaneSqlRequest): Promise<ApiResponse<AgentLaneSqlResponse>> {
+    const sql = typeof req.sql === 'string' ? req.sql.trim() : '';
+    if (!sql) {
+      return { success: false, error: { code: 'INVALID_ARGUMENT', message: 'Agent Lane SQL query must not be empty.' } };
+    }
+    const limit = req.limit ?? 100;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+      return { success: false, error: { code: 'RESULT_LIMIT', message: 'Agent Lane SQL limit must be an integer from 1 to 1000.' } };
+    }
+    const payload: AgentLaneSqlRequest = {
+      sql,
+      limit,
+      ...(req.time_range ? { time_range: req.time_range } : {}),
+    };
+    const res = await this.request<AgentLaneSqlResponse>('POST', '/api/agentlane/sql', payload, {
+      useAgentLaneUrl: true,
+      agent: this.agentSession,
+    });
+    if (!res.success) {
+      if (res.error && res.error.code !== 'AGENTLANE_SQL_REJECTED') {
+        return {
+          success: false,
+          error: {
+            ...res.error,
+            message: appendDuckDbMigrationHint(res.error.message),
+          },
+        };
+      }
+      return res;
+    }
+    if (!res.data || !Array.isArray(res.data.rows)) {
+      return { success: false, error: { code: 'INVALID_RESPONSE', message: 'Agent Lane SQL returned an invalid response envelope.' } };
+    }
+    if (res.data.rows.length > limit) {
+      return {
+        success: false,
+        error: {
+          code: 'RESULT_LIMIT',
+          message: `Agent Lane SQL result withheld: returned ${res.data.rows.length} rows above the requested ${limit}. Add or tighten LIMIT ${limit}; no partial results returned.`,
+        },
+      };
+    }
+    if (res.data.storage_backend === 'nanostore') {
+      this.detectedBackend = 'nanostore';
+    }
+    return res;
   }
 
   async explainQuery(query: string, timeRange: { start: string; end: string }): Promise<ApiResponse<{ sql: string; explanation?: string }>> {
@@ -792,7 +1066,15 @@ export class NanosiemClient {
   }
 
   async healthCheck(): Promise<ApiResponse<HealthStatus>> {
-    return this.request<HealthStatus>('GET', '/health');
+    const res = await this.request<HealthStatus>('GET', '/health');
+    if (res.success && res.data) {
+      if (res.data.nano_ocsf || res.data.storage_backend === 'nanostore') {
+        this.detectedBackend = 'nanostore';
+      } else if (res.data.storage_backend === 'clickhouse') {
+        this.detectedBackend = 'clickhouse';
+      }
+    }
+    return res;
   }
 
   async getAuditTrail(params?: AuditLogQuery): Promise<ApiResponse<AuditLogResponse>> {

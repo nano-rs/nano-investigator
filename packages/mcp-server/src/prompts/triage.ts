@@ -1,4 +1,9 @@
 import { AGENT_WINDOW_GUIDANCE } from './agent-window.js';
+import {
+  buildBackendQueryGuidance,
+  resolvePromptBackend,
+  type PromptBackendContext,
+} from './spool-guidance.js';
 /**
  * Triage prompt — SOC shift briefing
  */
@@ -13,14 +18,26 @@ export const MORNING_BRIEFING_PROMPT = {
       description: 'Hours to look back (default: 24)',
       required: false,
     },
+    {
+      name: 'backend',
+      description: 'Optional backend hint: "nanostore" (nano/spool OCSF 1.10.0 / DuckDB SQL), "clickhouse", or "lake"',
+      required: false,
+    },
   ],
 };
 
-export function getMorningBriefingPrompt(args: Record<string, string | undefined>): {
+export function getMorningBriefingPrompt(
+  args: Record<string, string | undefined>,
+  context?: PromptBackendContext,
+): {
   description: string;
   messages: Array<{ role: 'user'; content: { type: 'text'; text: string } }>;
 } {
   const hours = args.hours ?? '24';
+  const backendGuidance = buildBackendQueryGuidance(
+    resolvePromptBackend(args, context),
+    context?.schema,
+  );
 
   return {
     description: `SOC shift briefing (last ${hours}h)`,
@@ -30,6 +47,8 @@ export function getMorningBriefingPrompt(args: Record<string, string | undefined
         content: {
           type: 'text',
           text: `${AGENT_WINDOW_GUIDANCE}
+
+${backendGuidance}
 
 Generate a SOC shift briefing covering the last ${hours} hours.
 

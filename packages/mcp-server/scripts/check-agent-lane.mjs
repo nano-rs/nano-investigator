@@ -46,3 +46,19 @@ test('playbooks, lake guide and shift briefing use stamps before heavy exception
  const reply=await rpc('prompts/get',{name:'morning_briefing',arguments:{hours:'24'}});const result=reply.result ?? reply;
  const text=result.messages.map(m=>m.content.text).join('\n');assert(!retired.test(text));assert(text.includes('stamps first'));assert(text.includes('risk_scores with reason and start/end'));
 });
+
+test('exposes nano/spool native Agent Lane tools, skill-pack resource, and OCSF 1.10.0 prompt',async()=>{
+ const {result:listedTools}=await rpc('tools/list',{});
+ for(const name of ['agentlane_schema','agentlane_npl','agentlane_sql']){
+  const tool=listedTools.tools.find(t=>t.name===name);
+  assert(tool,`missing tool ${name}`);
+  assert.equal(tool.annotations?.readOnlyHint,true);
+  assert(tool._meta?.['io.nano/permission-requirements'],`missing permission metadata on ${name}`);
+ }
+ const {result:skillRes}=await rpc('resources/read',{uri:'nano://agentlane/skill-pack'});
+ const skillText=skillRes.contents.map(c=>c.text).join('\n');
+ assert(skillText.includes('OCSF 1.10.0'));assert(skillText.includes('ocsf_events'));assert(skillText.includes('json_extract_string'));
+ const {result:promptRes}=await rpc('prompts/get',{name:'agentlane_investigate',arguments:{goal:'triage suspicious auth',backend:'nanostore'}});
+ const promptText=promptRes.messages.map(m=>m.content.text).join('\n');
+ assert(promptText.includes('nano-agentlane-native-schema/1'));assert(promptText.includes('ocsf_authentication'));
+});

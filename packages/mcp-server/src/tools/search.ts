@@ -1,4 +1,8 @@
-import type { NanosiemClient } from '@nano-rs/investigator-core';
+import {
+  isNanoSpoolNativeSchema,
+  type AgentLaneLiveSchema,
+  type NanosiemClient,
+} from '@nano-rs/investigator-core';
 import { type ToolResult, ok, err } from './utils.js';
 import { bareStarRefusal } from './query-scope.js';
 
@@ -146,8 +150,10 @@ const TOOL_DEFINITIONS = [
     name: 'search_sql',
     annotations: { readOnlyHint: true },
     description:
-      'Advanced SQL search. Availability depends on deployment; hosted tenants reject raw SQL. Prefer search with canonical OCSF 1.9 paths. ' +
-      'Read get_schema first. Supply an explicit time range and LIMIT, at most 1000 rows. Do not assume legacy storage tables or database functions exist.',
+      'Advanced SQL search. Availability and dialect depend on deployment: hosted tenants reject raw SQL (use `lake_sql` or `search`); ' +
+      'on nano/spool (`storage_backend: "nanostore"`, OCSF 1.10.0), prefer `agentlane_sql` and write DuckDB SQL over unqualified OCSF views (`ocsf_events`, `ocsf_process_activity`, `ocsf_authentication`, etc.) with double-quoted dotted columns (`"src_endpoint.ip"`), `json_extract_string(raw_event_json, \'$.path\')`, and `date_trunc` / `time_bucket` — never ClickHouse `JSONExtract*`, `toStartOfInterval`, `events`, `main.ocsf_events`, or `system.*`; ' +
+      'on ClickHouse deployments, follow the schema from `get_schema`. Prefer `search` or `agentlane_npl` with canonical OCSF paths first. ' +
+      'Supply an explicit time range and LIMIT, at most 1000 rows.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -177,18 +183,23 @@ const TOOL_DEFINITIONS = [
     name: 'get_schema',
     annotations: { readOnlyHint: true },
     description:
-      'Return the active lake schema, version, canonical field paths and categories. Call before constructing queries. ' +
+      'Return the active OCSF schema, version (1.10.0 on nano/spool; 1.9/1.10 on hosted lake), canonical field paths and categories. Call before constructing queries. ' +
+      'On nano/spool (`storage_backend: "nanostore"`), also call `agentlane_schema` (or pass `include_agentlane: true`) for live DuckDB views, active source_types, quotas, and the OCSF 1.10.0 Skill Pack. ' +
       'Legacy udm_fields keys remain aliases of fields for existing clients.',
     inputSchema: {
       type: 'object' as const,
       properties: {
         category: {
           type: 'string',
-          description: 'Optional. Filter schema fields to a single category (e.g. "Network", "Process", "Auth", "Enrichment"). Omit to return all fields.',
+          description: 'Optional. Filter schema fields to a single category (e.g. "Network", "Process", "Auth", "Identity", "Enrichment"). Omit to return all fields.',
         },
         include_ext: {
           type: 'boolean',
           description: 'Whether to include observed ext field names. Defaults to true.',
+        },
+        include_agentlane: {
+          type: 'boolean',
+          description: 'Optional. When true, also fetch live nano/spool Agent Lane schema metadata (`views`, `active_source_types`, `quota`, `skill_pack`) from `/api/agentlane/schema`.',
         },
       },
       required: [],
@@ -528,13 +539,80 @@ export async function handleSearchTool(
       case 'get_schema': {
         const category = args.category as string | undefined;
         const includeExt = (args.include_ext as boolean | undefined) ?? true;
+        const includeAgentLane = args.include_agentlane === true;
 
-        const [udmResult, extResult] = await Promise.all([
+        const formatSpoolSchemaAsGetSchema = (spool: AgentLaneLiveSchema): ToolResult => {
+          const allCols = (spool.promoted_columns ?? []).map((col) => ({
+            name: col.name,
+            type: col.duckdb_type,
+            category: col.category,
+            description: col.description,
+            prewhere: false,
+            search: true,
+          }));
+          const filtered = category
+            ? allCols.filter((f) => f.category.toLowerCase() === category.toLowerCase())
+            : allCols;
+          const categoryCounts = allCols.reduce<Record<string, number>>((acc, f) => {
+            acc[f.category] = (acc[f.category] ?? 0) + 1;
+            return acc;
+          }, {});
+          return ok({
+            format: spool.format,
+            storage_backend: spool.storage_backend,
+            schema: 'ocsf',
+            schema_version: spool.ocsf_version,
+            ocsf_version: spool.ocsf_version,
+            sql_dialect: 'duckdb',
+            strict_canonical_fields: true,
+            fields: filtered,
+            udm_fields: filtered,
+            udm_field_count: filtered.length,
+            all_categories: Object.entries(categoryCounts)
+              .map(([catName, count]) => ({ name: catName, count }))
+              .sort((a, b) => b.count - a.count),
+            views: spool.views,
+            active_classes: spool.active_classes,
+            active_source_types: spool.active_source_types,
+            time_coverage: spool.time_coverage,
+            quota: spool.quota,
+            skill_pack: spool.skill_pack,
+          });
+        };
+
+        const isNalOnly =
+          typeof client.isAgentLaneOnlyToken === 'function' && client.isAgentLaneOnlyToken();
+        if (isNalOnly && typeof client.getAgentLaneSchema === 'function') {
+          const spoolRes = await client.getAgentLaneSchema();
+          if (spoolRes.success && spoolRes.data && isNanoSpoolNativeSchema(spoolRes.data)) {
+            return formatSpoolSchemaAsGetSchema(spoolRes.data);
+          }
+          if (!spoolRes.success) {
+            return {
+              content: [{ type: 'text', text: `Error: ${spoolRes.error?.message ?? 'Failed to load Agent Lane schema'}` }],
+              isError: true,
+            };
+          }
+        }
+
+        const [udmResult, extResult, agentLaneResult] = await Promise.all([
           client.getUdmFields(),
           includeExt ? client.getExtFields() : Promise.resolve(null),
+          includeAgentLane && typeof client.getAgentLaneSchema === 'function'
+            ? client.getAgentLaneSchema()
+            : Promise.resolve(null),
         ]);
 
         if (!udmResult.success) {
+          const fallbackEligible =
+            typeof client.getAgentLaneSchema === 'function' &&
+            ['HTTP_401', 'HTTP_403', 'HTTP_404', 'NOT_AVAILABLE'].includes(udmResult.error?.code ?? '');
+          if (fallbackEligible) {
+            const spoolRes = agentLaneResult ?? (await client.getAgentLaneSchema());
+            if (spoolRes.success && spoolRes.data && isNanoSpoolNativeSchema(spoolRes.data)) {
+              return formatSpoolSchemaAsGetSchema(spoolRes.data);
+            }
+          }
           return {
             content: [{ type: 'text', text: `Error: ${udmResult.error?.message ?? 'Failed to load schema'}` }],
             isError: true,
@@ -572,6 +650,30 @@ export async function handleSearchTool(
               `ext_fields unavailable: ${extResult.error?.message ?? 'unknown error'}. The /api/fields/ext endpoint may not exist on this nano version.`,
             );
           }
+        }
+
+        const liveSpool =
+          agentLaneResult?.success && agentLaneResult.data && isNanoSpoolNativeSchema(agentLaneResult.data)
+            ? agentLaneResult.data
+            : typeof client.getCachedSpoolSchema === 'function'
+              ? client.getCachedSpoolSchema()
+              : null;
+        if (liveSpool) {
+          response.format = liveSpool.format;
+          response.storage_backend = liveSpool.storage_backend;
+          response.ocsf_version = liveSpool.ocsf_version;
+          response.sql_dialect = 'duckdb';
+          response.views = liveSpool.views;
+          response.active_classes = liveSpool.active_classes;
+          response.active_source_types = liveSpool.active_source_types;
+          response.quota = liveSpool.quota;
+          if (includeAgentLane && liveSpool.skill_pack) {
+            response.skill_pack = liveSpool.skill_pack;
+          }
+        } else if (includeAgentLane && agentLaneResult && !agentLaneResult.success) {
+          warnings.push(
+            `agentlane_schema unavailable: ${agentLaneResult.error?.message ?? 'unknown error'}.`,
+          );
         }
 
         if (warnings.length > 0) {

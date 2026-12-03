@@ -222,8 +222,8 @@ The limit parameter caps returned events or aggregate groups; it must not trunca
 ### Field values are top-value discovery, not a population estimate
 \`get_field_values\` returns only the limited top values. Its counts and percentages describe that returned list; their sum is neither a sample total nor the full matching event count. Use the same scoped query with an explicit \`| stats count\` when you need the population total.
 
-### Free text search uses bloom filters
-When you search free text in nPL, it compiles to \`hasToken(message_search, lower('term'))\` which leverages bloom filter indexes. This is fast.
+### Free text search uses token / bloom indexes
+When you search free text in nPL, nano/spool leverages its native segment token and bloom indexes over OCSF 1.10.0 segments (and ClickHouse deployments compile free text to bloom-indexed token lookups). On nano/spool, use \`agentlane_npl\` to run isolated Agent Lane hunts without competing with interactive SOC search traffic.
 
 ### Field pruning
 The MCP tools use \`table_view: true\` which returns minimal columns. This reduces payload size. Full event data is fetched when needed via row expansion.

@@ -39,9 +39,12 @@ Add nano-investigator to your MCP client config. For Claude Code, add to `~/.cla
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `NANOSIEM_API_URL` | Yes | nano API URL (port 3000) |
-| `NANOSIEM_API_KEY` | Yes | API key for authentication |
+| `NANOSIEM_API_URL` | Yes | nano API URL (port 3000 or unified `nano/spool` origin) |
+| `NANOSIEM_API_KEY` | Yes* | API key (`X-API-Key`), JWT, or `nal_*` Agent Lane bearer token (*optional when `NANOSIEM_BEARER_TOKEN` or `NANOSIEM_AGENTLANE_TOKEN` is set) |
 | `NANOSIEM_SEARCH_URL` | No | Search service URL (port 3002). Falls back to `NANOSIEM_API_URL` if not set. |
+| `NANOSIEM_AGENTLANE_URL` | No | Dedicated `nano/spool` native Agent Lane URL. Falls back to `NANOSIEM_SEARCH_URL`, then `NANOSIEM_API_URL`. |
+| `NANOSIEM_AGENTLANE_TOKEN` | No | Dedicated `nal_*` bearer token sent on `/api/agentlane/*` requests. |
+| `NANOSIEM_BEARER_TOKEN` | No | Explicit `Authorization: Bearer` token (JWT or `nal_*`). |
 
 The server also reads `.env` / `.env.local` files from the working directory.
 
@@ -176,9 +179,12 @@ Claude will call `get_alert_counts` and `health_check` behind the scenes.
 > any credential dumping activity on Windows hosts?
 ```
 
-## Available tools (84)
+## Available tools
 
 The full tool catalog, grouped by category:
+
+### nano/spool Native Agent Lane (3)
+`agentlane_schema` `agentlane_npl` `agentlane_sql`
 
 ### Search (9)
 `search` `search_sql` `get_schema` `explain_query` `get_field_values` `list_saved_searches` `get_saved_search` `save_search` `create_shared_search`
@@ -223,7 +229,9 @@ Read pipeline drafts, release rollouts, input bindings, Add data delivery, onboa
 The server also exposes **MCP resources** (context that gets loaded into the conversation) and **prompts** (structured investigation workflows):
 
 **Resources:**
-- `nanosiem://schema/ocsf` — OCSF 1.9 field catalog (the legacy `nanosiem://schema/udm` URI still resolves, deprecated) organized by investigation scenario
+- `nano://sql-guide` — SQL & Agent Lane query guide (`nano/spool` DuckDB SQL, hosted `lake_sql`, ClickHouse compatibility)
+- `nano://agentlane/skill-pack` — Live `nano/spool` OCSF 1.10.0 Skill Pack (`skill_markdown`) when connected, or static DuckDB SQL reference
+- `nanosiem://schema/ocsf` — OCSF 1.10.0 field catalog & `nano/spool` DuckDB views (the legacy `nanosiem://schema/udm` URI still resolves, deprecated) organized by investigation scenario
 - `nanosiem://reference/npl` — nPL query language reference
 - `nanosiem://reference/playbooks/{type}` — Investigation playbooks (brute_force, lateral_movement, data_exfil, malware, phishing, insider_threat, generic)
 
@@ -232,6 +240,7 @@ The server also exposes **MCP resources** (context that gets loaded into the con
 - `hunt_entity` — Entity-focused threat hunt
 - `hunt_campaign` — Proactive campaign hunting
 - `morning_briefing` — SOC shift handoff briefing
+- `agentlane_investigate` — Dedicated `nano/spool` OCSF 1.10.0 + DuckDB SQL Agent Lane investigation workflow
 
 ## Development
 

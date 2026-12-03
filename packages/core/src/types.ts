@@ -749,8 +749,15 @@ export interface AuditLogQuery {
 export interface HealthStatus {
   status: string;
   version?: string;
+  storage_backend?: string;
   clickhouse?: { status: string };
   postgres?: { status: string };
+  nano_ocsf?: {
+    segments: number;
+    total_rows: number;
+    generation: number;
+    pressure?: string;
+  };
 }
 
 export interface OrgContext {

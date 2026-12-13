@@ -20,6 +20,7 @@ These are the canonical, version-controlled copies. Claude Code auto-loads skill
 | `entity-baseline-comparison` | **Is it new?** | About to call something suspicious/rare/new. Pulls the entity's pre-incident baseline to judge whether behavior actually changed. |
 | `benign-business-ruleout` | **Is it legitimate?** | At the verdict/disposition step. Applies discriminators to exclude normal business/admin/automation before a TP or FP call. |
 | `soar-automation` | **How to respond?** | Automating a response or building SOAR content (packs, connections, actions, flows). Enforces dry run → explicit confirmation → live, and write-only credentials. |
+| `nano-spool-agentlane` | **How to query nano/spool?** | Investigating or threat-hunting on nano/spool (`nanostore`, OCSF 1.10.0) via `agentlane_schema`, `agentlane_npl`, and DuckDB `agentlane_sql` over materialized `ocsf_*` views. |
 
 ## Origin
 

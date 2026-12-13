@@ -1,4 +1,9 @@
 import { AGENT_WINDOW_GUIDANCE } from './agent-window.js';
+import {
+  buildBackendQueryGuidance,
+  resolvePromptBackend,
+  type PromptBackendContext,
+} from './spool-guidance.js';
 /**
  * Alert investigation prompt
  */
@@ -18,15 +23,27 @@ export const INVESTIGATE_PROMPT = {
       description: 'Investigation depth: "quick" (1-2 tool calls), "standard" (3-5), "deep" (5-15)',
       required: false,
     },
+    {
+      name: 'backend',
+      description: 'Optional backend hint: "nanostore" (nano/spool OCSF 1.10.0 / DuckDB SQL), "clickhouse", or "lake"',
+      required: false,
+    },
   ],
 };
 
-export function getInvestigatePrompt(args: Record<string, string | undefined>): {
+export function getInvestigatePrompt(
+  args: Record<string, string | undefined>,
+  context?: PromptBackendContext,
+): {
   description: string;
   messages: Array<{ role: 'user'; content: { type: 'text'; text: string } }>;
 } {
   const alertId = args.alert_id ?? 'unknown';
   const depth = args.depth ?? 'standard';
+  const backendGuidance = buildBackendQueryGuidance(
+    resolvePromptBackend(args, context),
+    context?.schema,
+  );
 
   return {
     description: `Investigate alert ${alertId}`,
@@ -36,6 +53,8 @@ export function getInvestigatePrompt(args: Record<string, string | undefined>): 
         content: {
           type: 'text',
           text: `${AGENT_WINDOW_GUIDANCE}
+
+${backendGuidance}
 
 You are investigating alert ${alertId} from nano.
 

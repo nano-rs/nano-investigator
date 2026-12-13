@@ -40,10 +40,13 @@ Or add to your Claude Code settings (`~/.claude/settings.json`):
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `NANOSIEM_API_URL` | Yes | nano API URL |
-| `NANOSIEM_API_KEY` | Yes | API key for authentication |
+| `NANOSIEM_API_URL` | Yes* | nano API URL (or unified `nano/spool` edge origin; *optional in isolated Agent Lane mode when `NANOSIEM_AGENTLANE_URL` is set with `NANOSIEM_AGENTLANE_TOKEN` or a `nal_*` token) |
+| `NANOSIEM_API_KEY` | Yes* | API key (`X-API-Key`), JWT, or `nal_*` Agent Lane bearer token (*optional if `NANOSIEM_BEARER_TOKEN` or `NANOSIEM_AGENTLANE_TOKEN` is set) |
 | `NANOSIEM_DEPLOYMENT` | No | `hosted` or `open-core`; selects capability gates. `us.nano.rs` is detected as hosted. |
 | `NANOSIEM_SEARCH_URL` | No | Search service URL (falls back to `NANOSIEM_API_URL`) |
+| `NANOSIEM_AGENTLANE_URL` | No | Dedicated `nano/spool` native Agent Lane URL (falls back to `NANOSIEM_SEARCH_URL`, then `NANOSIEM_API_URL`) |
+| `NANOSIEM_AGENTLANE_TOKEN` | No | Dedicated `nal_*` bearer token used for `/api/agentlane/*` requests |
+| `NANOSIEM_BEARER_TOKEN` | No | Explicit `Authorization: Bearer` token (JWT or `nal_*`) |
 
 ## What You Can Do
 
@@ -67,7 +70,8 @@ Or add to your Claude Code settings (`~/.claude/settings.json`):
 | **Cases** | 11 | `list_cases` `get_case` `get_case_stats` `get_related_cases` `create_case` `update_case` `change_case_status` `assign_case` `add_alert_to_case` `add_case_wall_entry` `merge_cases` |
 | **Notebooks** | 9 | `list_notebooks` `get_notebook` `get_notebook_entries` `find_notebooks_by_reference` `create_notebook` `add_notebook_entry` `add_notebook_reference` `update_notebook` `share_notebook` |
 | **Detections** | 3 | `list_detections` `get_detection` `get_detection_matches` |
-| **Agent lane** | 5 | `lake_sql` `prevalence` `risk_scores` `resolve_identity` `lookup` |
+| **Agent lane (hosted lake)** | 5 | `lake_sql` `prevalence` `risk_scores` `resolve_identity` `lookup` |
+| **nano/spool Agent Lane** | 3 | `agentlane_schema` `agentlane_npl` `agentlane_sql` |
 | **MITRE ATT&CK** | 2 | `get_mitre_technique` `get_mitre_coverage` |
 | **System** | 4 | `get_source_types` `get_org_context` `health_check` `get_audit_trail` |
 | **Ingestion diagnostics** | 18 | `list_pipelines` `get_pipeline` `explain_pipeline` `list_log_sources` `get_log_source` `list_parser_repositories` `get_parser_repository_sync_status` `browse_parser_repository` `get_repository_parser` `list_data_sources` `get_connector_status` `get_onboarding_status` `get_add_data_guidance` `get_log_source_health` `get_pipeline_releases` `get_pipeline_inputs` `get_add_data_status` `get_ingest_credential_activity` |
@@ -82,16 +86,19 @@ SOAR tools (enterprise) map 1:1 to the tenant `/api/soar/*` API, using the OpenA
 ## Resources & Prompts
 
 **Resources** (context loaded into conversation):
-- `nanosiem://schema/ocsf` -- OCSF 1.9 field catalog (the legacy `nanosiem://schema/udm` URI still resolves, deprecated)
+- `nano://sql-guide` -- SQL & Agent Lane query guide (`nano/spool` DuckDB SQL, hosted `lake_sql`, ClickHouse compatibility)
+- `nano://agentlane/skill-pack` -- Live `nano/spool` OCSF 1.10.0 Skill Pack (`skill_markdown`) when connected, or static DuckDB SQL reference
+- `nanosiem://schema/ocsf` -- OCSF 1.10.0 field catalog & `nano/spool` DuckDB views (the legacy `nanosiem://schema/udm` URI still resolves, deprecated)
 - `nanosiem://reference/npl` -- nPL query language reference
-- `nanosiem://reference/vrl-parsers` -- VRL parser authoring guide (validator rules, OCSF mapping, skeletons)
+- `nanosiem://reference/vrl-parsers` -- VRL parser authoring guide for `nano/etch` & `nano/spool` (validator rules, OCSF 1.10.0 mapping, skeletons)
 - `nanosiem://reference/playbooks/{type}` -- Investigation playbooks
 
 **Prompts** (structured workflows):
-- `investigate_alert` -- Full alert triage
+- `investigate_alert` -- Full alert triage (backend-aware for `nano/spool`, hosted lake, and ClickHouse)
 - `hunt_entity` -- Entity-focused threat hunt
 - `hunt_campaign` -- Proactive campaign hunting
 - `morning_briefing` -- SOC shift handoff
+- `agentlane_investigate` -- Dedicated `nano/spool` native Agent Lane workflow (OCSF 1.10.0 + DuckDB SQL over `ocsf_events` / per-class views)
 - `build_parser` -- Inspect pipeline state and guide draft → preview → release → rollback with the aligned pipeline tools
 - `soar_workflow` -- Build and run SOAR automation: pack → connection → test → dry run → confirmed run, or a flow with triggers
 

@@ -67,6 +67,7 @@ import {
   GetPromptRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { NanosiemClient } from '@nano-rs/investigator-core';
+import { createClientFromEnv } from './client-config.js';
 
 declare const __PACKAGE_VERSION__: string;
 
@@ -89,12 +90,20 @@ import { withPermissionRequirements } from './tool-permissions.js';
 import { INGESTION_TOOLS, handleIngestionTool } from './tools/ingestion.js';
 
 import { TOOLS as AGENT_LANE_TOOLS, handleAgentLaneTool } from './tools/agent-lane.js';
+import { TOOLS as SPOOL_AGENTLANE_TOOLS, handleSpoolAgentLaneTool } from './tools/spool-agentlane.js';
 import type { AgentToolName } from '@nano-rs/investigator-core';
 
 // Resources
 import { OCSF_SCHEMA_RESOURCE, OCSF_SCHEMA_CONTENT, OCSF_SCHEMA_URI, LEGACY_SCHEMA_URI } from './resources/ocsf-schema.js';
 import { NPL_REFERENCE_RESOURCE, NPL_REFERENCE_CONTENT, NPL_REFERENCE_URI } from './resources/npl-reference.js';
-import { SQL_GUIDE_RESOURCE, SQL_GUIDE_CONTENT, SQL_GUIDE_URI } from './resources/sql-guide.js';
+import {
+  SQL_GUIDE_RESOURCE,
+  SQL_GUIDE_CONTENT,
+  SQL_GUIDE_URI,
+  SPOOL_SKILL_PACK_RESOURCE,
+  SPOOL_SKILL_PACK_STATIC_CONTENT,
+  SPOOL_SKILL_PACK_URI,
+} from './resources/sql-guide.js';
 import { VRL_PARSERS_RESOURCE, VRL_PARSERS_CONTENT, VRL_PARSERS_URI } from './resources/vrl-parsers.js';
 import { getPlaybookResources, getPlaybookContent, PLAYBOOK_URI_PREFIX } from './resources/playbooks.js';
 
@@ -104,6 +113,7 @@ import { HUNT_ENTITY_PROMPT, HUNT_CAMPAIGN_PROMPT, getHuntEntityPrompt, getHuntC
 import { MORNING_BRIEFING_PROMPT, getMorningBriefingPrompt } from './prompts/triage.js';
 import { BUILD_PARSER_PROMPT, getBuildParserPrompt } from './prompts/build-parser.js';
 import { SOAR_WORKFLOW_PROMPT, getSoarWorkflowPrompt } from './prompts/soar.js';
+import { AGENTLANE_INVESTIGATE_PROMPT, getAgentLaneInvestigatePrompt } from './prompts/spool-guidance.js';
 
 // ==================== Tool Registry ====================
 
@@ -112,6 +122,7 @@ const RETIRED_CELL_TOOLS = new Set(['get_prevalence', 'get_entity_risk_timeline'
 const ALL_TOOLS = withPermissionRequirements([
   ...SEARCH_TOOLS,
   ...AGENT_LANE_TOOLS,
+  ...SPOOL_AGENTLANE_TOOLS,
   ...ALERTS_TOOLS,
   ...CASES_TOOLS,
   ...NOTEBOOKS_TOOLS,
@@ -129,6 +140,7 @@ const ALL_TOOLS = withPermissionRequirements([
 
 // Map tool names to their category handler
 const AGENT_LANE_TOOL_NAMES = new Set(AGENT_LANE_TOOLS.map(t => t.name));
+const SPOOL_AGENTLANE_TOOL_NAMES = new Set(SPOOL_AGENTLANE_TOOLS.map(t => t.name));
 const SEARCH_TOOL_NAMES = new Set(SEARCH_TOOLS.map((t) => t.name));
 const ALERTS_TOOL_NAMES = new Set(ALERTS_TOOLS.map((t) => t.name));
 const CASES_TOOL_NAMES = new Set(CASES_TOOLS.map((t) => t.name));
@@ -151,23 +163,7 @@ let _client: NanosiemClient | null = null;
 
 function getClient(): NanosiemClient {
   if (_client) return _client;
-
-  const apiUrl = process.env.NANOSIEM_API_URL;
-  const apiKey = process.env.NANOSIEM_API_KEY;
-  const searchUrl = process.env.NANOSIEM_SEARCH_URL;
-
-  if (!apiUrl) {
-    throw new Error(
-      'NANOSIEM_API_URL environment variable is required. Set it to your nano API URL (e.g., https://nanosiem.example.com:3000)'
-    );
-  }
-  if (!apiKey) {
-    throw new Error(
-      'NANOSIEM_API_KEY environment variable is required. Set it to your nano API key.'
-    );
-  }
-
-  _client = new NanosiemClient({ apiUrl, searchUrl, apiKey, deployment: process.env.NANOSIEM_DEPLOYMENT === 'open-core' ? 'open-core' : (process.env.NANOSIEM_DEPLOYMENT === 'hosted' || new URL(apiUrl).hostname === 'us.nano.rs' ? 'hosted' : undefined) });
+  _client = createClientFromEnv(process.env);
   return _client;
 }
 
@@ -200,6 +196,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const client = getClient();
 
   if (AGENT_LANE_TOOL_NAMES.has(name as AgentToolName)) return handleAgentLaneTool(name as AgentToolName, toolArgs, client);
+  if (SPOOL_AGENTLANE_TOOL_NAMES.has(name)) return handleSpoolAgentLaneTool(name, toolArgs, client);
   if (SEARCH_TOOL_NAMES.has(name)) return handleSearchTool(name, toolArgs, client);
   if (ALERTS_TOOL_NAMES.has(name)) return handleAlertsTool(name, toolArgs, client);
   if (CASES_TOOL_NAMES.has(name)) return handleCasesTool(name, toolArgs, client);
@@ -223,22 +220,38 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 // ==================== Resource Handlers ====================
 
+const STATIC_RESOURCES = [
+  SQL_GUIDE_RESOURCE,
+  SPOOL_SKILL_PACK_RESOURCE,
+  OCSF_SCHEMA_RESOURCE,
+  NPL_REFERENCE_RESOURCE,
+  VRL_PARSERS_RESOURCE,
+];
+
 server.setRequestHandler(ListResourcesRequestSchema, async () => ({
   resources: [
-    SQL_GUIDE_RESOURCE,
-    OCSF_SCHEMA_RESOURCE,
-    NPL_REFERENCE_RESOURCE,
-    VRL_PARSERS_RESOURCE,
+    ...STATIC_RESOURCES,
     ...getPlaybookResources(),
   ],
 }));
 
 server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
   const { uri } = request.params;
+  const liveSpoolSchema = _client?.getCachedSpoolSchema() ?? null;
 
   if (uri === SQL_GUIDE_URI) {
+    const liveAppend = liveSpoolSchema?.skill_pack?.skill_markdown
+      ? `\n\n---\n\n## Connected nano/spool Live Skill Pack\n\n${liveSpoolSchema.skill_pack.skill_markdown}`
+      : '';
     return {
-      contents: [{ uri, mimeType: 'text/markdown', text: SQL_GUIDE_CONTENT }],
+      contents: [{ uri, mimeType: 'text/markdown', text: SQL_GUIDE_CONTENT + liveAppend }],
+    };
+  }
+
+  if (uri === SPOOL_SKILL_PACK_URI) {
+    const text = liveSpoolSchema?.skill_pack?.skill_markdown || SPOOL_SKILL_PACK_STATIC_CONTENT;
+    return {
+      contents: [{ uri, mimeType: 'text/markdown', text }],
     };
   }
 
@@ -275,7 +288,15 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
 
 // ==================== Prompt Handlers ====================
 
-const ALL_PROMPTS = [INVESTIGATE_PROMPT, HUNT_ENTITY_PROMPT, HUNT_CAMPAIGN_PROMPT, MORNING_BRIEFING_PROMPT, BUILD_PARSER_PROMPT, SOAR_WORKFLOW_PROMPT];
+const ALL_PROMPTS = [
+  INVESTIGATE_PROMPT,
+  HUNT_ENTITY_PROMPT,
+  HUNT_CAMPAIGN_PROMPT,
+  MORNING_BRIEFING_PROMPT,
+  BUILD_PARSER_PROMPT,
+  SOAR_WORKFLOW_PROMPT,
+  AGENTLANE_INVESTIGATE_PROMPT,
+];
 
 server.setRequestHandler(ListPromptsRequestSchema, async () => ({
   prompts: ALL_PROMPTS,
@@ -284,20 +305,26 @@ server.setRequestHandler(ListPromptsRequestSchema, async () => ({
 server.setRequestHandler(GetPromptRequestSchema, async (request) => {
   const { name, arguments: args } = request.params;
   const promptArgs = (args || {}) as Record<string, string | undefined>;
+  const promptContext = {
+    backend: _client?.getDetectedBackend(),
+    schema: _client?.getCachedSpoolSchema() ?? null,
+  };
 
   switch (name) {
     case 'investigate_alert':
-      return getInvestigatePrompt(promptArgs);
+      return getInvestigatePrompt(promptArgs, promptContext);
     case 'hunt_entity':
-      return getHuntEntityPrompt(promptArgs);
+      return getHuntEntityPrompt(promptArgs, promptContext);
     case 'hunt_campaign':
-      return getHuntCampaignPrompt(promptArgs);
+      return getHuntCampaignPrompt(promptArgs, promptContext);
     case 'morning_briefing':
-      return getMorningBriefingPrompt(promptArgs);
+      return getMorningBriefingPrompt(promptArgs, promptContext);
     case 'build_parser':
       return getBuildParserPrompt(promptArgs);
     case 'soar_workflow':
       return getSoarWorkflowPrompt(promptArgs);
+    case 'agentlane_investigate':
+      return getAgentLaneInvestigatePrompt(promptArgs, promptContext);
     default:
       throw new Error(`Unknown prompt: ${name}`);
   }
@@ -311,13 +338,16 @@ async function main(): Promise<void> {
 
   console.error('nano-investigator MCP server started');
   console.error(`Tools: ${ALL_TOOLS.length}`);
-  console.error(`Resources: ${4 + getPlaybookResources().length}`);
+  console.error(`Resources: ${STATIC_RESOURCES.length + getPlaybookResources().length}`);
   console.error(`Prompts: ${ALL_PROMPTS.length}`);
   console.error('');
-  console.error('Required environment variables:');
-  console.error('  NANOSIEM_API_URL  - nano API URL (port 3000)');
-  console.error('  NANOSIEM_API_KEY  - API key for authentication');
-  console.error('  NANOSIEM_SEARCH_URL - Search service URL (port 3002, optional)');
+  console.error('Environment variables:');
+  console.error('  NANOSIEM_API_URL         - nano API URL (port 3000 or unified origin; optional with NANOSIEM_AGENTLANE_URL + Agent Lane token)');
+  console.error('  NANOSIEM_API_KEY         - API key, JWT, or nal_* Agent Lane token');
+  console.error('  NANOSIEM_SEARCH_URL      - Search service URL (port 3002, optional)');
+  console.error('  NANOSIEM_AGENTLANE_URL   - Dedicated nano/spool Agent Lane URL (optional, defaults to search URL)');
+  console.error('  NANOSIEM_AGENTLANE_TOKEN - Dedicated nal_* Agent Lane bearer token (optional)');
+  console.error('  NANOSIEM_BEARER_TOKEN    - Bearer token (JWT or nal_*) alternative to NANOSIEM_API_KEY (optional)');
 }
 
 main().catch((error) => {

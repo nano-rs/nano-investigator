@@ -75,6 +75,20 @@ export const TOOL_PERMISSION_REQUIREMENTS: Record<
   resolve_identity: allOf('enrichments:view', 'search:execute'),
   lookup: alternatives({ allOf: ['lookup:view', 'search:execute'], when: 'lookup table mode' }, { allOf: ['enrichments:view', 'search:execute'], when: 'ioc snapshot mode' }),
 
+  // Native nano/spool Agent Lane (`/api/agentlane/{schema,npl,sql}`).
+  agentlane_schema: allOf('search:execute'),
+  agentlane_npl: allOf('search:execute'),
+  agentlane_sql: alternatives(
+    {
+      allOf: ['search:execute', 'search:sql'],
+      when: 'API key or user session querying OCSF views (add detections:view for ocsf_detection_finding)',
+    },
+    {
+      allOf: ['search:execute'],
+      when: 'dedicated Agent Lane nal_* bearer token (add detections:view for ocsf_detection_finding)',
+    },
+  ),
+
   // Search
   search: allOf('search:execute'),
   search_sql: allOf('search:sql'),

@@ -1,4 +1,9 @@
 import { AGENT_WINDOW_GUIDANCE } from './agent-window.js';
+import {
+  buildBackendQueryGuidance,
+  resolvePromptBackend,
+  type PromptBackendContext,
+} from './spool-guidance.js';
 /**
  * Threat hunting prompts — entity hunting and campaign hunting
  */
@@ -23,6 +28,11 @@ export const HUNT_ENTITY_PROMPT = {
       description: 'Time range to search (e.g., "-24h", "-7d"). Default: -24h',
       required: false,
     },
+    {
+      name: 'backend',
+      description: 'Optional backend hint: "nanostore" (nano/spool OCSF 1.10.0 / DuckDB SQL), "clickhouse", or "lake"',
+      required: false,
+    },
   ],
 };
 
@@ -41,16 +51,28 @@ export const HUNT_CAMPAIGN_PROMPT = {
       description: 'Time range to search (e.g., "-7d", "-30d"). Default: -24h',
       required: false,
     },
+    {
+      name: 'backend',
+      description: 'Optional backend hint: "nanostore" (nano/spool OCSF 1.10.0 / DuckDB SQL), "clickhouse", or "lake"',
+      required: false,
+    },
   ],
 };
 
-export function getHuntEntityPrompt(args: Record<string, string | undefined>): {
+export function getHuntEntityPrompt(
+  args: Record<string, string | undefined>,
+  context?: PromptBackendContext,
+): {
   description: string;
   messages: Array<{ role: 'user'; content: { type: 'text'; text: string } }>;
 } {
   const entity = args.entity ?? 'unknown';
   const entityType = args.entity_type ?? 'ip';
   const timeRange = args.time_range ?? '-24h';
+  const backendGuidance = buildBackendQueryGuidance(
+    resolvePromptBackend(args, context),
+    context?.schema,
+  );
 
   return {
     description: `Hunt entity: ${entity} (${entityType})`,
@@ -60,6 +82,8 @@ export function getHuntEntityPrompt(args: Record<string, string | undefined>): {
         content: {
           type: 'text',
           text: `${AGENT_WINDOW_GUIDANCE}
+
+${backendGuidance}
 
 You are hunting for activity related to entity: ${entity} (type: ${entityType})
 Time range: ${timeRange}
@@ -122,12 +146,19 @@ Ask the analyst which threads to pull further after presenting Phase 3 findings.
   };
 }
 
-export function getHuntCampaignPrompt(args: Record<string, string | undefined>): {
+export function getHuntCampaignPrompt(
+  args: Record<string, string | undefined>,
+  context?: PromptBackendContext,
+): {
   description: string;
   messages: Array<{ role: 'user'; content: { type: 'text'; text: string } }>;
 } {
   const description = args.description ?? 'unknown threat';
   const timeRange = args.time_range ?? '-24h';
+  const backendGuidance = buildBackendQueryGuidance(
+    resolvePromptBackend(args, context),
+    context?.schema,
+  );
 
   return {
     description: `Hunt campaign: ${description}`,
@@ -137,6 +168,8 @@ export function getHuntCampaignPrompt(args: Record<string, string | undefined>):
         content: {
           type: 'text',
           text: `${AGENT_WINDOW_GUIDANCE}
+
+${backendGuidance}
 
 You are conducting a proactive threat hunt for: ${description}
 Time range: ${timeRange}

@@ -46,3 +46,62 @@ test('playbooks, lake guide and shift briefing use stamps before heavy exception
  const reply=await rpc('prompts/get',{name:'morning_briefing',arguments:{hours:'24'}});const result=reply.result ?? reply;
  const text=result.messages.map(m=>m.content.text).join('\n');assert(!retired.test(text));assert(text.includes('stamps first'));assert(text.includes('risk_scores with reason and start/end'));
 });
+
+test('exposes nano/spool native Agent Lane tools, skill-pack resource, and OCSF 1.10.0 prompt',async()=>{
+ const {result:listedTools}=await rpc('tools/list',{});
+ for(const name of ['agentlane_schema','agentlane_npl','agentlane_sql']){
+  const tool=listedTools.tools.find(t=>t.name===name);
+  assert(tool,`missing tool ${name}`);
+  assert.equal(tool.annotations?.readOnlyHint,true);
+  assert(tool._meta?.['io.nano/permission-requirements'],`missing permission metadata on ${name}`);
+ }
+ const {result:skillRes}=await rpc('resources/read',{uri:'nano://agentlane/skill-pack'});
+ const skillText=skillRes.contents.map(c=>c.text).join('\n');
+ assert(skillText.includes('OCSF 1.10.0'));assert(skillText.includes('ocsf_events'));assert(skillText.includes('json_extract_string'));
+ const {result:promptRes}=await rpc('prompts/get',{name:'agentlane_investigate',arguments:{goal:'triage suspicious auth',backend:'nanostore'}});
+ const promptText=promptRes.messages.map(m=>m.content.text).join('\n');
+ assert(promptText.includes('nano-agentlane-native-schema/1'));assert(promptText.includes('ocsf_authentication'));
+});
+
+test('allows isolated Agent Lane startup with NANOSIEM_AGENTLANE_URL and without NANOSIEM_API_URL',async()=>{
+ for(const extraEnv of [
+  {NANOSIEM_AGENTLANE_URL:'https://agentlane.example.test',NANOSIEM_AGENTLANE_TOKEN:'nal_0123456789abcdefghjkmnpqrs_isolated'},
+  {NANOSIEM_AGENTLANE_URL:'https://agentlane.example.test',NANOSIEM_BEARER_TOKEN:'Bearer nal_0123456789abcdefghjkmnpqrs_isolated'},
+ ]){
+  const isolated=spawn(process.execPath,[fileURLToPath(new URL('../dist/index.cjs',import.meta.url))],{
+   stdio:['pipe','pipe','ignore'],
+   env:{PATH:process.env.PATH,...extraEnv},
+  });
+  const isoLines=createInterface({input:isolated.stdout});
+  const isoPending=new Map();
+  let isoId=0;
+  isoLines.on('line',line=>{const reply=JSON.parse(line),resolve=isoPending.get(reply.id);if(resolve){isoPending.delete(reply.id);resolve(reply);}});
+  const isoRpc=(method,params)=>{
+   const requestId=++isoId;
+   const result=new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{isoPending.delete(requestId);reject(new Error(`timeout ${method}`));},5000);
+    isoPending.set(requestId,reply=>{clearTimeout(timer);resolve(reply);});
+   });
+   isolated.stdin.write(JSON.stringify({jsonrpc:'2.0',id:requestId,method,params})+'\n');
+   return result;
+  };
+  try{
+   const init=await isoRpc('initialize',{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'isolated-fixture',version:'1'}});
+   assert(!init.error);
+   isolated.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
+   // Triggers getClient() before local bare-star validation (no network call made)
+   const reply=await isoRpc('tools/call',{
+    name:'agentlane_npl',
+    arguments:{query:'* | stats dc(device.hostname) by src_endpoint.ip',start_time:'-7d',end_time:'now'},
+   });
+   assert(!reply.error,`unexpected JSON-RPC error: ${JSON.stringify(reply.error)}`);
+   assert.equal(reply.result?.isError,true);
+   const text=(reply.result?.content ?? []).map(c=>c.text).join('\n');
+   assert(!text.includes('NANOSIEM_API_URL'),text);
+   assert(text.includes('refused a bare `*` aggregation'),text);
+  }finally{
+   isolated.kill();
+   isoLines.close();
+  }
+ }
+});

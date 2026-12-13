@@ -139,7 +139,7 @@ export const INGESTION_TOOLS = [
 
   tool(
     "list_pipelines",
-    "Read ingestion pipelines (log-source lanes): source labels, draft/deployed state and parser metadata. Logs normalize to OCSF 1.9. Listing does not publish or execute processing.",
+    "Read ingestion pipelines (log-source lanes): source labels, draft/deployed state and parser metadata. Logs normalize to OCSF 1.10.0. Listing does not publish or execute processing.",
     { search: { type: "string", maxLength: 256 }, limit },
     [],
     ["log_sources:view"],
@@ -153,14 +153,14 @@ export const INGESTION_TOOLS = [
   ),
   tool(
     "explain_pipeline",
-    "Read and explain ordered pipeline stages, routable HEC/HTTP/OTLP push, cloud pull and connector inputs, and runtime capabilities. Preview excludes platform OCSF 1.9 normalization and sinks. Does not run tenant code or publish changes.",
+    "Read and explain ordered pipeline stages, routable HEC/HTTP/OTLP push, cloud pull and connector inputs, and runtime capabilities. Preview excludes platform OCSF 1.10.0 normalization and sinks. Does not run tenant code or publish changes.",
     { source_id: id },
     ["source_id"],
     ["log_sources:view"],
   ),
   tool(
     "list_log_sources",
-    "Read log sources/parsers and their canonical metadata.log_source lanes. OCSF 1.9 fields include device.hostname and src_endpoint.ip; non-mapped producer fields live under unmapped.",
+    "Read log sources/parsers and their canonical metadata.log_source lanes. OCSF 1.10.0 fields include device.hostname and src_endpoint.ip; non-mapped producer fields live under unmapped.",
     { search: { type: "string", maxLength: 256 }, limit },
     [],
     ["log_sources:view"],
@@ -231,7 +231,7 @@ export const INGESTION_TOOLS = [
   ),
   tool(
     "get_add_data_guidance",
-    "Explain how to choose HEC/HTTP/OTLP push, AWS S3/SQS or SQS, GCP Pub/Sub, Azure Event Hubs pulls, or a hosted vendor connector. Gives native Desktop setup steps and OCSF 1.9 guidance without requesting secrets. Optionally inspect current workspace capabilities and match source_type/vendor against the returned catalog, without inventing connectors.",
+    "Explain how to choose HEC/HTTP/OTLP push, AWS S3/SQS or SQS, GCP Pub/Sub, Azure Event Hubs pulls, or a hosted vendor connector. Gives native Desktop setup steps and OCSF 1.10.0 guidance without requesting secrets. Optionally inspect current workspace capabilities and match source_type/vendor against the returned catalog, without inventing connectors.",
     {
       method: {
         type: "string",
@@ -393,7 +393,7 @@ function stages(source: Record<string, unknown>) {
 function guidance(method: string) {
   return {
     method,
-    schema: "OCSF 1.9 for logs",
+    schema: "OCSF 1.10.0 for logs",
     choices: {
       hec: "Existing HEC-capable sender: issue a source credential or collector allowlist, then use the tenant HEC endpoint.",
       http: "Simple HTTP/JSON sender: choose HTTP and the tenant nano HTTPS endpoint.",
@@ -853,7 +853,7 @@ export async function handleIngestionTool(
           extension: pick(data, ["extension_enabled", "extension_vrl"]),
           inputs,
           runtime,
-          schema: "OCSF 1.9",
+          schema: "OCSF 1.10.0",
           content_trust: "untrusted_data",
           scope:
             "Draft processing precedes platform normalization and sinks. This explanation executes nothing; saved draft and serving release may differ.",

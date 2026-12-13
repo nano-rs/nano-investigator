@@ -11,8 +11,14 @@ import { bareStarRefusal } from './query-scope.js';
 // ---------------------------------------------------------------------------
 
 export function parseRelativeTime(time: string): string {
-  if (time === 'now') return new Date().toISOString();
-  const match = time.match(/^-(\d+)(m|h|d|w)$/);
+  if (typeof time !== 'string' || !time.trim()) {
+    throw new Error(
+      'Missing or invalid time parameter. Use relative ("-1h", "-24h", "-7d", "-30m", "-2w"), "now", or ISO 8601 timestamp.'
+    );
+  }
+  const normalized = time.trim();
+  if (normalized === 'now') return new Date().toISOString();
+  const match = normalized.match(/^-(\d+)(m|h|d|w)$/);
   if (match) {
     const value = parseInt(match[1], 10);
     const unit = match[2];
@@ -26,11 +32,11 @@ export function parseRelativeTime(time: string): string {
     return now.toISOString();
   }
   // Assume ISO 8601 — validate basic format
-  if (/^\d{4}-\d{2}-\d{2}/.test(time)) {
-    return time;
+  if (/^\d{4}-\d{2}-\d{2}/.test(normalized)) {
+    return normalized;
   }
   throw new Error(
-    `Invalid time format: "${time}". Use relative ("-1h", "-7d", "-30m", "-2w"), "now", or ISO 8601 timestamp.`
+    `Invalid time format: "${normalized}". Use relative ("-1h", "-7d", "-30m", "-2w"), "now", or ISO 8601 timestamp.`
   );
 }
 

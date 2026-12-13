@@ -24,6 +24,11 @@ describe('parseRelativeTime', () => {
   it('throws on garbage', () => {
     expect(() => parseRelativeTime('not-a-time')).toThrow();
   });
+
+  it('throws a clear validation error when time is missing or empty', () => {
+    expect(() => parseRelativeTime(undefined as unknown as string)).toThrow(/Missing or invalid time parameter/);
+    expect(() => parseRelativeTime('   ')).toThrow(/Missing or invalid time parameter/);
+  });
 });
 
 describe('TOOLS registration', () => {

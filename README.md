@@ -7,7 +7,7 @@ MCP server that turns Claude Code (or any MCP client) into an interactive SOC an
 ## Quick Start
 
 ```bash
-git clone git@github.com:nanos-sh/nano-investigator.git
+git clone https://github.com/nano-rs/nano-investigator.git
 cd nano-investigator
 pnpm install
 pnpm build

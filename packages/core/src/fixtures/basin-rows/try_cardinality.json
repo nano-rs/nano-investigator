@@ -459,13 +459,13 @@
       "name": "http_request.url.hostname",
       "provider": "Conduit Proxy",
       "type": "threat_signal",
-      "value": "teams.microsoft.com",
+      "value": "host11.example.com",
       "short_desc": null
      },
      {
       "data": {
        "admitted_at": "2026-10-22T14:00:24.589585286Z",
-       "as_domain": "turktelekom.com.tr",
+       "as_domain": "host13.example.com",
        "continent_code": "AS",
        "contract_version": 1,
        "country_name": "Turkey",
@@ -510,7 +510,7 @@
       "name": "dst_endpoint.ip",
       "provider": "platform/ipinfo_lite",
       "type": "geoip",
-      "value": "81.213.163.76",
+      "value": "203.0.113.17",
       "short_desc": null
      }
     ]
@@ -561,7 +561,7 @@
       "name": "http_request.url.hostname",
       "provider": "Conduit Proxy",
       "type": "threat_signal",
-      "value": "outlook.office365.com",
+      "value": "host07.example.com",
       "short_desc": null
      },
      {
@@ -610,7 +610,7 @@
       "name": "dst_endpoint.ip",
       "provider": "platform/ipinfo_lite",
       "type": "geoip",
-      "value": "209.4.219.57",
+      "value": "203.0.113.37",
       "short_desc": null
      }
     ]

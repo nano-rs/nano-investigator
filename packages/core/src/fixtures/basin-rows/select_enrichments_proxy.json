@@ -459,13 +459,13 @@
       "name": "http_request.url.hostname",
       "provider": "Conduit Proxy",
       "type": "threat_signal",
-      "value": "cf.live.cnn.us.prd.media.max.com",
+      "value": "host03.example.com",
       "short_desc": null
      },
      {
       "data": {
        "admitted_at": "2026-10-21T07:00:30.451058200Z",
-       "as_domain": "amazon.com",
+       "as_domain": "host01.example.com",
        "continent_code": "NA",
        "contract_version": 1,
        "country_name": "United States",
@@ -510,7 +510,7 @@
       "name": "dst_endpoint.ip",
       "provider": "platform/ipinfo_lite",
       "type": "geoip",
-      "value": "18.165.83.60",
+      "value": "203.0.113.11",
       "short_desc": null
      }
     ]
@@ -561,13 +561,13 @@
       "name": "http_request.url.hostname",
       "provider": "Conduit Proxy",
       "type": "threat_signal",
-      "value": "media.cnn.com",
+      "value": "host06.example.com",
       "short_desc": null
      },
      {
       "data": {
        "admitted_at": "2026-10-21T07:00:30.451615575Z",
-       "as_domain": "sktelecom.com",
+       "as_domain": "host09.example.com",
        "continent_code": "AS",
        "contract_version": 1,
        "country_name": "South Korea",
@@ -612,7 +612,7 @@
       "name": "dst_endpoint.ip",
       "provider": "platform/ipinfo_lite",
       "type": "geoip",
-      "value": "42.26.226.132",
+      "value": "203.0.113.12",
       "short_desc": null
      }
     ]
@@ -663,13 +663,13 @@
       "name": "http_request.url.hostname",
       "provider": "Conduit Proxy",
       "type": "threat_signal",
-      "value": "stackoverflow.com",
+      "value": "host10.example.com",
       "short_desc": null
      },
      {
       "data": {
        "admitted_at": "2026-10-21T07:00:30.452079688Z",
-       "as_domain": "trueinternet.co.th",
+       "as_domain": "host12.example.com",
        "continent_code": "AS",
        "contract_version": 1,
        "country_name": "Thailand",
@@ -714,7 +714,7 @@
       "name": "dst_endpoint.ip",
       "provider": "platform/ipinfo_lite",
       "type": "geoip",
-      "value": "110.170.107.248",
+      "value": "203.0.113.27",
       "short_desc": null
      }
     ]

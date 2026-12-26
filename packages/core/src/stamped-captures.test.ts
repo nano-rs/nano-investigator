@@ -33,5 +33,5 @@ it('the captured typed IP stamp follows the first domain stamp',()=>{
  const capture=JSON.parse(readFileSync(new URL('select_enrichments_with_prevalence_proxy.json',dir),'utf8'));
  const row=capture.result.rows.find((r: {enrichments: Array<{name:string;data?:{artifact_type?:string}}>})=>r.enrichments.some(e=>e.name==='prevalence' && e.data?.artifact_type==='ip_address'));
  const stamps=row.enrichments.filter((e:{name:string})=>e.name==='prevalence');
- expect(stamps[0].data.artifact_type).toBe('subdomain');expect(stamps.find((e:{data?:{artifact_type?:string}})=>e.data?.artifact_type==='ip_address').value).toBe('151.101.1.67');
+ expect(stamps[0].data.artifact_type).toBe('subdomain');expect(stamps.find((e:{data?:{artifact_type?:string}})=>e.data?.artifact_type==='ip_address').value).toBe('203.0.113.29');
 });

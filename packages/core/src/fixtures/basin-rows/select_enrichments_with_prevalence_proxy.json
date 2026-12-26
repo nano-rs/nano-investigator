@@ -459,13 +459,13 @@
       "name": "http_request.url.hostname",
       "provider": "Conduit Proxy",
       "type": "threat_signal",
-      "value": "learn.microsoft.com",
+      "value": "host05.example.com",
       "short_desc": null
      },
      {
       "data": {
        "admitted_at": "2026-10-21T00:01:15.836027775Z",
-       "as_domain": "austrianairlines.ag",
+       "as_domain": "host02.example.com",
        "continent_code": "EU",
        "contract_version": 1,
        "country_name": "Austria",
@@ -510,7 +510,7 @@
       "name": "dst_endpoint.ip",
       "provider": "platform/ipinfo_lite",
       "type": "geoip",
-      "value": "193.187.44.40",
+      "value": "203.0.113.36",
       "short_desc": null
      },
      {
@@ -556,7 +556,7 @@
       "name": "prevalence",
       "provider": "nano",
       "type": "reputation",
-      "value": "learn.microsoft.com",
+      "value": "host05.example.com",
       "short_desc": "observed artifact"
      },
      {
@@ -602,7 +602,7 @@
       "name": "prevalence",
       "provider": "nano",
       "type": "reputation",
-      "value": "193.187.44.40",
+      "value": "203.0.113.36",
       "short_desc": "new artifact"
      }
     ]
@@ -653,13 +653,13 @@
       "name": "http_request.url.hostname",
       "provider": "Conduit Proxy",
       "type": "threat_signal",
-      "value": "production.dataviz.cnn.io",
+      "value": "host08.example.com",
       "short_desc": null
      },
      {
       "data": {
        "admitted_at": "2026-10-21T00:01:15.835524933Z",
-       "as_domain": "fastly.com",
+       "as_domain": "host04.example.com",
        "continent_code": "NA",
        "contract_version": 1,
        "country_name": "United States",
@@ -704,7 +704,7 @@
       "name": "dst_endpoint.ip",
       "provider": "platform/ipinfo_lite",
       "type": "geoip",
-      "value": "151.101.1.67",
+      "value": "203.0.113.29",
       "short_desc": null
      },
      {
@@ -750,7 +750,7 @@
       "name": "prevalence",
       "provider": "nano",
       "type": "reputation",
-      "value": "production.dataviz.cnn.io",
+      "value": "host08.example.com",
       "short_desc": "observed artifact"
      },
      {
@@ -796,7 +796,7 @@
       "name": "prevalence",
       "provider": "nano",
       "type": "reputation",
-      "value": "151.101.1.67",
+      "value": "203.0.113.29",
       "short_desc": "observed artifact"
      }
     ]
